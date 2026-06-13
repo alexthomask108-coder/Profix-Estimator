@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#F97316" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ProFix" />
+  <title>ProFix Estimator</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0F1117; color: #F1F3F9; font-family: 'Inter', 'Segoe UI', sans-serif; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: white !important; color: #111 !important; }
+      .print-area { background: white !important; color: #111 !important; padding: 32px !important; }
+      .print-area * { color: #111 !important; border-color: #ddd !important; }
+      .muted-text { color: #555 !important; }
+    }
+    input:focus, textarea:focus { border-color: #F97316 !important; outline: none; }
+    .row-del:hover { opacity: 1 !important; }
+    .action-btn:hover { opacity: 0.85; transform: translateY(-1px); }
+    .photo-thumb:hover .photo-remove { opacity: 1 !important; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useRef } = React;
+
+const C = {
+  bg: "#0F1117", surface: "#1A1D27", hi: "#22263A", border: "#2E3347",
+  orange: "#F97316", orangeDim: "#7C3912", text: "#F1F3F9", muted: "#8B91A7",
+  green: "#22C55E", blue: "#3B82F6", blueDim: "#1e3a5f", red: "#EF4444",
+};
+
+const BIZ = { name: "ProFix Services", phone: "(555) 000-0000", email: "profix@email.com" };
+
+function Badge({ color }) {
+  const map = {
+    home: { bg: "#1e3a5f", text: "#60a5fa", label: "Home Repair" },
+    landscaping: { bg: "#14532d", text: "#4ade80", label: "Landscaping" },
+    auto: { bg: "#44200a", text: "#fb923c", label: "Automotive" },
+  };
+  const s = map[color] || map.home;
+  return <span style={{ background: s.bg, color: s.text, padding: "2px 10px", borderRadius: 99, fontSize: 12, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase" }}>{s.label}</span>;
+}
+
+function Spinner() {
+  return <span style={{ display: "inline-block", width: 18, height: 18 }}>
+    <svg viewBox="0 0 24 24" fill="none" style={{ animation: "spin 0.8s linear infinite", width: 18, height: 18 }}>
+      <circle cx="12" cy="12" r="10" stroke={C.orange} strokeWidth="3" strokeDasharray="40 20" />
+    </svg>
+  </span>;
+}
+
+function ECell({ value, onChange, type = "text", prefix = "" }) {
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+    {prefix && <span style={{ color: C.muted, fontSize: 13 }}>{prefix}</span>}
+    <input type={type} value={value} onChange={e => onChange(e.target.value)}
+      style={{ background: "transparent", border: "none", borderBottom: `1px dashed ${C.border}`, color: C.text, fontSize: 13, width: type === "number" ? 70 : "100%", outline: "none", padding: "1px 2px", fontFamily: "inherit" }} />
+  </span>;
+}
+
+function App() {
+  const [step, setStep] = useState("form");
+  const [tab, setTab] = useState("estimate");
+  const [jobDesc, setJobDesc] = useState("");
+  const [billing, setBilling] = useState("hourly");
+  const [crew, setCrew] = useState(1);
+  const [hrRate, setHrRate] = useState(65);
+  const [dayRate, setDayRate] = useState(500);
+  const [overrideTotal, setOverrideTotal] = useState("");
+  const [customer, setCustomer] = useState({ name: "", address: "", phone: "", email: "" });
+  const [jobDate, setJobDate] = useState("");
+  const [photos, setPhotos] = useState([]);
+  const [estimate, setEstimate] = useState(null);
+  const [dispatch, setDispatch] = useState(null);
+  const [error, setError] = useState("");
+  const fileRef = useRef();
+
+  const inp = { background: C.hi, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 14, padding: "10px 14px", outline: "none", fontFamily: "inherit", width: "100%", boxSizing: "border-box", transition: "border-color 0.15s" };
+  const lbl = { fontSize: 12, fontWeight: 600, color: C.muted, letterSpacing: "0.06em", textTransform: "uppercase", marginBottom: 6, display: "block" };
+  const slbl = { fontSize: 11, fontWeight: 700, color: C.muted, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 };
+
+  function handlePhoto(e) {
+    Array.from(e.target.files).forEach(file => {
+      const r = new FileReader();
+      r.onload = ev => setPhotos(p => [...p, { name: file.name, dataUrl: ev.target.result, base64: ev.target.result.split(",")[1], mediaType: file.type }]);
+      r.readAsDataURL(file);
+    });
+    e.target.value = "";
+  }
+
+  async function generate() {
+    if (!jobDesc.trim()) return;
+    setStep("generating"); setError("");
+    const combined = billing === "hourly" ? hrRate * crew : dayRate * crew;
+    const rateCtx = billing === "hourly"
+      ? `Billing: $${hrRate}/hr per person, ${crew} person(s), combined $${combined}/hr.`
+      : `Billing: $${dayRate}/day per person, ${crew} person(s), combined $${combined}/day. Use days not hours.`;
+
+    const content = [
+      ...(photos.map(p => ({ type: "image", source: { type: "base64", media_type: p.mediaType, data: p.base64 } }))),
+      { type: "text", text: `Job: "${jobDesc}"\n${rateCtx}\n${photos.length ? `${photos.length} photo(s) attached.` : ""}\n\nReturn ONLY valid JSON:\n{"jobTitle":"","category":"home|landscaping|auto","summary":"","laborItems":[{"description":"","hours":1,"rate":${combined}}],"partsItems":[{"description":"","qty":1,"unitCost":0}],"tools":[""],"instructions":[""],"notes":"","estimateNumber":"EST-${Math.floor(1000+Math.random()*9000)}"}\n${billing==="daily"?'hours field = DAYS.':''}\nBe thorough and realistic.` }
+    ];
+
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 1500, system: "You are a professional handyman estimator. Respond ONLY with valid JSON, no markdown.", messages: [{ role: "user", content }] })
+      });
+      const data = await res.json();
+      const raw = data.content?.map(b => b.text || "").join("") || "";
+      const parsed = JSON.parse(raw.replace(/```json|```/g, "").trim());
+      setEstimate(parsed);
+      setDispatch({ tools: parsed.tools || [], instructions: parsed.instructions || [] });
+      setStep("estimate");
+    } catch(e) {
+      setError("Couldn't generate estimate. Check your connection and try again.");
+      setStep("form");
+    }
+  }
+
+  function updLabor(i, f, v) { setEstimate(p => { const a=[...p.laborItems]; a[i]={...a[i],[f]:f==="description"?v:parseFloat(v)||0}; return {...p,laborItems:a}; }); }
+  function updParts(i, f, v) { setEstimate(p => { const a=[...p.partsItems]; a[i]={...a[i],[f]:f==="description"?v:parseFloat(v)||0}; return {...p,partsItems:a}; }); }
+  function addLabor() { const r=billing==="hourly"?hrRate*crew:dayRate*crew; setEstimate(p=>({...p,laborItems:[...p.laborItems,{description:"Additional labor",hours:1,rate:r}]})); }
+  function addParts() { setEstimate(p=>({...p,partsItems:[...p.partsItems,{description:"Additional part",qty:1,unitCost:0}]})); }
+  function rmLabor(i) { setEstimate(p=>({...p,laborItems:p.laborItems.filter((_,idx)=>idx!==i)})); }
+  function rmParts(i) { setEstimate(p=>({...p,partsItems:p.partsItems.filter((_,idx)=>idx!==i)})); }
+  function updTool(i,v) { setDispatch(p=>{const t=[...p.tools];t[i]=v;return{...p,tools:t};}); }
+  function rmTool(i) { setDispatch(p=>({...p,tools:p.tools.filter((_,idx)=>idx!==i)})); }
+  function addTool() { setDispatch(p=>({...p,tools:[...p.tools,""]})); }
+  function updStep(i,v) { setDispatch(p=>{const t=[...p.instructions];t[i]=v;return{...p,instructions:t};}); }
+  function rmStep(i) { setDispatch(p=>({...p,instructions:p.instructions.filter((_,idx)=>idx!==i)})); }
+  function addStep() { setDispatch(p=>({...p,instructions:[...p.instructions,""]})); }
+
+  const laborTotal = estimate ? estimate.laborItems.reduce((s,i)=>s+i.hours*i.rate,0) : 0;
+  const partsTotal = estimate ? estimate.partsItems.reduce((s,i)=>s+i.qty*i.unitCost,0) : 0;
+  const ov = overrideTotal!==""?parseFloat(overrideTotal):null;
+  const grand = (ov!==null&&!isNaN(ov)?ov:laborTotal)+partsTotal;
+  const today = new Date().toLocaleDateString("en-US",{year:"numeric",month:"long",day:"numeric"});
+
+  return (
+    <div style={{minHeight:"100vh",background:C.bg,color:C.text,fontFamily:"'Inter','Segoe UI',sans-serif"}}>
+
+      {/* Header */}
+      <div className="no-print" style={{borderBottom:`1px solid ${C.border}`,padding:"16px 24px",display:"flex",alignItems:"center",gap:12}}>
+        <div style={{width:36,height:36,background:C.orange,borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center"}}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+          </svg>
+        </div>
+        <div>
+          <div style={{fontWeight:700,fontSize:16}}>ProFix Estimator</div>
+          <div style={{fontSize:12,color:C.muted}}>AI-powered job estimates</div>
+        </div>
+        {step==="estimate" && <button className="no-print action-btn" onClick={()=>{setStep("form");setEstimate(null);setDispatch(null);setJobDesc("");setPhotos([]);setOverrideTotal("");setTab("estimate");}} style={{marginLeft:"auto",background:"transparent",border:`1px solid ${C.border}`,color:C.muted,borderRadius:8,padding:"6px 14px",cursor:"pointer",fontSize:13,transition:"all 0.15s"}}>← New Estimate</button>}
+      </div>
+
+      <div style={{maxWidth:820,margin:"0 auto",padding:"32px 20px"}}>
+
+        {/* FORM */}
+        {(step==="form"||step==="generating") && (
+          <div style={{display:"flex",flexDirection:"column",gap:28}}>
+            <div>
+              <h1 style={{fontSize:28,fontWeight:800,margin:0,letterSpacing:"-0.02em"}}>Describe the job.</h1>
+              <p style={{color:C.muted,marginTop:6,fontSize:15}}>Type what needs to be done — AI handles the rest.</p>
+            </div>
+
+            <div>
+              <label style={lbl}>Job Description</label>
+              <textarea value={jobDesc} onChange={e=>setJobDesc(e.target.value)} placeholder="e.g. Replace kitchen faucet, fix leaky pipe under sink, patch drywall hole about 6 inches..." rows={4} style={{...inp,resize:"vertical",lineHeight:1.6}} />
+              <div style={{fontSize:12,color:C.muted,marginTop:6}}>Be specific — mention materials, size of job, anything unusual.</div>
+            </div>
+
+            <div>
+              <label style={lbl}>Job Site Photos <span style={{fontWeight:400,color:C.muted}}>(optional — AI will use these)</span></label>
+              <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-start"}}>
+                {photos.map((p,i)=>(
+                  <div key={i} className="photo-thumb" style={{position:"relative",width:80,height:80,borderRadius:8,overflow:"hidden",border:`1px solid ${C.border}`}}>
+                    <img src={p.dataUrl} alt={p.name} style={{width:"100%",height:"100%",objectFit:"cover"}} />
+                    <button className="photo-remove" onClick={()=>setPhotos(ps=>ps.filter((_,idx)=>idx!==i))} style={{position:"absolute",top:2,right:2,background:"rgba(0,0,0,0.7)",border:"none",color:"white",borderRadius:99,width:20,height:20,cursor:"pointer",fontSize:12,opacity:0,transition:"opacity 0.15s",display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>
+                  </div>
+                ))}
+                <button onClick={()=>fileRef.current?.click()} style={{width:80,height:80,borderRadius:8,border:`2px dashed ${C.border}`,background:"transparent",color:C.muted,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:4,fontSize:11,fontWeight:600}}>
+                  <span style={{fontSize:22}}>📷</span><span>Add Photo</span>
+                </button>
+                <input ref={fileRef} type="file" accept="image/*" multiple onChange={handlePhoto} style={{display:"none"}} />
+              </div>
+              {photos.length>0 && <div style={{fontSize:12,color:C.green,marginTop:6}}>✓ {photos.length} photo{photos.length>1?"s":""} attached</div>}
+            </div>
+
+            <div style={{display:"flex",flexDirection:"column",gap:16}}>
+              <label style={lbl}>Billing Mode</label>
+              <div style={{display:"flex",gap:10}}>
+                {[{id:"hourly",label:"Hourly",sub:`$${hrRate}/hr per person`},{id:"daily",label:"Flat Day Rate",sub:`$${dayRate}/day per person`}].map(m=>(
+                  <button key={m.id} onClick={()=>setBilling(m.id)} style={{flex:1,padding:"12px 16px",borderRadius:10,cursor:"pointer",border:`2px solid ${billing===m.id?C.orange:C.border}`,background:billing===m.id?"#2a1800":C.hi,textAlign:"left",transition:"all 0.15s"}}>
+                    <div style={{fontWeight:700,fontSize:14,color:billing===m.id?C.orange:C.text}}>{m.label}</div>
+                    <div style={{fontSize:12,color:billing===m.id?C.orange:C.muted,marginTop:2}}>{m.sub}</div>
+                  </button>
+                ))}
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"auto 1fr 1fr",gap:12,alignItems:"end"}}>
+                <div>
+                  <label style={{...lbl,marginBottom:4}}>Crew Size</label>
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <button onClick={()=>setCrew(c=>Math.max(1,c-1))} style={{width:34,height:34,borderRadius:8,border:`1px solid ${C.border}`,background:C.hi,color:C.text,fontSize:18,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>−</button>
+                    <span style={{fontSize:18,fontWeight:700,minWidth:24,textAlign:"center"}}>{crew}</span>
+                    <button onClick={()=>setCrew(c=>c+1)} style={{width:34,height:34,borderRadius:8,border:`1px solid ${C.border}`,background:C.hi,color:C.text,fontSize:18,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
+                  </div>
+                </div>
+                {billing==="hourly"
+                  ? <div><label style={{...lbl,marginBottom:4}}>Rate/Person ($/hr)</label><input type="number" value={hrRate} onChange={e=>setHrRate(Number(e.target.value))} style={inp} /></div>
+                  : <div><label style={{...lbl,marginBottom:4}}>Rate/Person ($/day)</label><input type="number" value={dayRate} onChange={e=>setDayRate(Number(e.target.value))} style={inp} /></div>
+                }
+                <div style={{background:C.hi,border:`1px solid ${C.border}`,borderRadius:8,padding:"10px 14px"}}>
+                  <div style={{fontSize:11,color:C.muted,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.05em"}}>Combined Rate</div>
+                  <div style={{fontSize:16,fontWeight:800,color:C.orange,marginTop:2}}>{billing==="hourly"?`$${hrRate*crew}/hr`:`$${dayRate*crew}/day`}</div>
+                  <div style={{fontSize:11,color:C.muted,marginTop:1}}>{crew} person{crew>1?"s":""}</div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label style={{...lbl,marginBottom:12}}>Customer Info</label>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+                {[{k:"name",l:"Name",p:"John Smith"},{k:"phone",l:"Phone",p:"(555) 123-4567"},{k:"email",l:"Email",p:"john@email.com"}].map(f=>(
+                  <div key={f.k}>
+                    <label style={{...lbl,marginBottom:4}}>{f.l}</label>
+                    <input value={customer[f.k]} onChange={e=>setCustomer(p=>({...p,[f.k]:e.target.value}))} placeholder={f.p} style={inp} />
+                  </div>
+                ))}
+                <div style={{gridColumn:"1 / -1"}}>
+                  <label style={{...lbl,marginBottom:4}}>Address</label>
+                  <input value={customer.address} onChange={e=>setCustomer(p=>({...p,address:e.target.value}))} placeholder="123 Main St, City, State" style={inp} />
+                </div>
+              </div>
+            </div>
+
+            <div style={{maxWidth:220}}>
+              <label style={lbl}>Job Date</label>
+              <input type="date" value={jobDate} onChange={e=>setJobDate(e.target.value)} style={inp} />
+            </div>
+
+            {error && <div style={{color:C.red,fontSize:14,background:"#2a1010",padding:"10px 14px",borderRadius:8}}>{error}</div>}
+
+            <button onClick={generate} disabled={step==="generating"||!jobDesc.trim()} style={{background:step==="generating"||!jobDesc.trim()?C.orangeDim:C.orange,color:"white",border:"none",borderRadius:10,padding:"14px 28px",fontSize:16,fontWeight:700,cursor:step==="generating"||!jobDesc.trim()?"not-allowed":"pointer",display:"flex",alignItems:"center",gap:10,alignSelf:"flex-start",transition:"all 0.2s"}}>
+              {step==="generating"?<><Spinner /> Generating estimate...</>:"Generate Estimate →"}
+            </button>
+          </div>
+        )}
+
+        {/* ESTIMATE */}
+        {step==="estimate" && estimate && (
+          <div>
+            <div className="no-print" style={{display:"flex",gap:10,marginBottom:20,flexWrap:"wrap"}}>
+              {customer.address && <button onClick={()=>window.open(`https://maps.google.com/?q=${encodeURIComponent(customer.address)}`,"_blank")} className="action-btn" style={{background:C.hi,border:`1px solid ${C.border}`,color:C.text,borderRadius:8,padding:"8px 16px",cursor:"pointer",fontSize:13,fontWeight:600,display:"flex",alignItems:"center",gap:6,transition:"all 0.15s"}}>📍 Open in Maps</button>}
+              <button onClick={()=>{if(!jobDate)return alert("Set a job date first.");const dt=jobDate.replace(/-/g,"");window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(estimate.jobTitle+" – "+(customer.name||"Customer"))}&dates=${dt}/${dt}&location=${encodeURIComponent(customer.address)}&details=${encodeURIComponent(estimate.summary)}`,"_blank");}} className="action-btn" style={{background:C.hi,border:`1px solid ${C.border}`,color:C.text,borderRadius:8,padding:"8px 16px",cursor:"pointer",fontSize:13,fontWeight:600,display:"flex",alignItems:"center",gap:6,transition:"all 0.15s"}}>🗓 Add to Calendar</button>
+              <button onClick={()=>window.print()} className="action-btn" style={{background:C.orange,border:"none",color:"white",borderRadius:8,padding:"8px 16px",cursor:"pointer",fontSize:13,fontWeight:700,display:"flex",alignItems:"center",gap:6,marginLeft:"auto",transition:"all 0.15s"}}>🖨 Print / Save PDF</button>
+            </div>
+
+            <div className="no-print" style={{display:"flex",gap:4,marginBottom:16,background:C.hi,borderRadius:10,padding:4}}>
+              {[{id:"estimate",label:"📄 Estimate"},{id:"dispatch",label:"📋 Dispatch Sheet"}].map(t=>(
+                <button key={t.id} onClick={()=>setTab(t.id)} style={{flex:1,padding:"8px 16px",borderRadius:7,border:"none",cursor:"pointer",fontSize:13,fontWeight:600,transition:"all 0.15s",background:tab===t.id?C.orange:"transparent",color:tab===t.id?"white":C.muted}}>{t.label}</button>
+              ))}
+            </div>
+
+            {tab==="estimate" && (
+              <div className="print-area" style={{background:C.surface,borderRadius:14,border:`1px solid ${C.border}`,overflow:"hidden"}}>
+                <div style={{background:C.hi,borderBottom:`1px solid ${C.border}`,padding:"28px 32px",display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:20}}>
+                  <div>
+                    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:4}}>
+                      <div style={{width:32,height:32,background:C.orange,borderRadius:7,display:"flex",alignItems:"center",justifyContent:"center"}}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                      </div>
+                      <span style={{fontSize:20,fontWeight:800,letterSpacing:"-0.02em"}}>{BIZ.name}</span>
+                    </div>
+                    <div className="muted-text" style={{color:C.muted,fontSize:13,lineHeight:1.8}}>{BIZ.phone} · {BIZ.email}</div>
+                  </div>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontSize:22,fontWeight:800,color:C.orange,letterSpacing:"-0.02em"}}>ESTIMATE</div>
+                    <div className="muted-text" style={{color:C.muted,fontSize:13,marginTop:4}}>{estimate.estimateNumber}</div>
+                    <div className="muted-text" style={{color:C.muted,fontSize:13}}>Issued: {today}</div>
+                    {jobDate && <div className="muted-text" style={{color:C.muted,fontSize:13}}>Job Date: {new Date(jobDate+"T12:00:00").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric"})}</div>}
+                  </div>
+                </div>
+
+                <div style={{padding:"28px 32px",display:"flex",flexDirection:"column",gap:28}}>
+                  {photos.length>0 && <div><div style={slbl}>Job Site Photos</div><div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{photos.map((p,i)=><img key={i} src={p.dataUrl} alt={p.name} style={{width:100,height:100,objectFit:"cover",borderRadius:8,border:`1px solid ${C.border}`}} />)}</div></div>}
+
+                  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:20}}>
+                    <div>
+                      <div style={slbl}>Bill To</div>
+                      <div style={{fontWeight:700,fontSize:15}}>{customer.name||"—"}</div>
+                      {customer.address && <div className="muted-text" style={{color:C.muted,fontSize:13,marginTop:2}}>{customer.address}</div>}
+                      {customer.phone && <div className="muted-text" style={{color:C.muted,fontSize:13}}>{customer.phone}</div>}
+                      {customer.email && <div className="muted-text" style={{color:C.muted,fontSize:13}}>{customer.email}</div>}
+                    </div>
+                    <div>
+                      <div style={slbl}>Job</div>
+                      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6,flexWrap:"wrap"}}>
+                        <span style={{fontWeight:700,fontSize:15}}>{estimate.jobTitle}</span>
+                        <Badge color={estimate.category} />
+                      </div>
+                      <div className="muted-text" style={{color:C.muted,fontSize:13,lineHeight:1.6}}>{estimate.summary}</div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={slbl}>Labor</div>
+                    <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
+                      <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+                        <thead><tr style={{background:C.hi}}>{["Description",billing==="daily"?"Days":"Hours","Rate","Amount",""].map((h,i)=><th key={i} style={{padding:"10px 14px",textAlign:i>=1?"right":"left",color:C.muted,fontWeight:600,fontSize:11,letterSpacing:"0.05em",textTransform:"uppercase"}}>{h}</th>)}</tr></thead>
+                        <tbody>{estimate.laborItems.map((item,i)=>(
+                          <tr key={i} style={{borderTop:`1px solid ${C.border}`}}>
+                            <td style={{padding:"10px 14px"}}><ECell value={item.description} onChange={v=>updLabor(i,"description",v)} /></td>
+                            <td style={{padding:"10px 14px",textAlign:"right"}}><ECell value={item.hours} onChange={v=>updLabor(i,"hours",v)} type="number" /></td>
+                            <td style={{padding:"10px 14px",textAlign:"right"}}><ECell value={item.rate} onChange={v=>updLabor(i,"rate",v)} type="number" prefix="$" /></td>
+                            <td style={{padding:"10px 14px",textAlign:"right",fontWeight:600}}>${(item.hours*item.rate).toFixed(2)}</td>
+                            <td style={{padding:"10px 6px",textAlign:"right"}}><button className="no-print row-del" onClick={()=>rmLabor(i)} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:16,opacity:0.4,transition:"opacity 0.15s",padding:"0 6px"}}>×</button></td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                    <button className="no-print" onClick={addLabor} style={{marginTop:8,background:"none",border:`1px dashed ${C.border}`,color:C.muted,borderRadius:7,padding:"6px 14px",cursor:"pointer",fontSize:12,fontWeight:600}}>+ Add Labor Line</button>
+                  </div>
+
+                  <div>
+                    <div style={slbl}>Parts & Materials</div>
+                    <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
+                      <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+                        <thead><tr style={{background:C.hi}}>{["Description","Qty","Unit Cost","Amount",""].map((h,i)=><th key={i} style={{padding:"10px 14px",textAlign:i>=1?"right":"left",color:C.muted,fontWeight:600,fontSize:11,letterSpacing:"0.05em",textTransform:"uppercase"}}>{h}</th>)}</tr></thead>
+                        <tbody>{estimate.partsItems.map((item,i)=>(
+                          <tr key={i} style={{borderTop:`1px solid ${C.border}`}}>
+                            <td style={{padding:"10px 14px"}}><ECell value={item.description} onChange={v=>updParts(i,"description",v)} /></td>
+                            <td style={{padding:"10px 14px",textAlign:"right"}}><ECell value={item.qty} onChange={v=>updParts(i,"qty",v)} type="number" /></td>
+                            <td style={{padding:"10px 14px",textAlign:"right"}}><ECell value={item.unitCost} onChange={v=>updParts(i,"unitCost",v)} type="number" prefix="$" /></td>
+                            <td style={{padding:"10px 14px",textAlign:"right",fontWeight:600}}>${(item.qty*item.unitCost).toFixed(2)}</td>
+                            <td style={{padding:"10px 6px",textAlign:"right"}}><button className="no-print row-del" onClick={()=>rmParts(i)} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:16,opacity:0.4,transition:"opacity 0.15s",padding:"0 6px"}}>×</button></td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                    <button className="no-print" onClick={addParts} style={{marginTop:8,background:"none",border:`1px dashed ${C.border}`,color:C.muted,borderRadius:7,padding:"6px 14px",cursor:"pointer",fontSize:12,fontWeight:600}}>+ Add Parts Line</button>
+                  </div>
+
+                  <div style={{display:"flex",justifyContent:"flex-end"}}>
+                    <div style={{width:300,display:"flex",flexDirection:"column",gap:6}}>
+                      <div style={{background:C.hi,borderRadius:8,padding:"8px 12px",display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+                        <span style={{fontSize:12,color:C.muted}}>👷 {crew} person{crew>1?"s":""} · {billing==="hourly"?`$${hrRate}/hr each`:`$${dayRate}/day each`}</span>
+                        <span style={{fontSize:12,fontWeight:700,color:C.orange}}>{billing==="hourly"?`$${hrRate*crew}/hr`:`$${dayRate*crew}/day`} combined</span>
+                      </div>
+                      {[{label:"Labor subtotal",val:ov!==null&&!isNaN(ov)?ov:laborTotal},{label:"Parts subtotal",val:partsTotal}].map(row=>(
+                        <div key={row.label} style={{display:"flex",justifyContent:"space-between",fontSize:13,color:C.muted}}>
+                          <span>{row.label}</span><span>${row.val.toFixed(2)}</span>
+                        </div>
+                      ))}
+                      <div className="no-print" style={{display:"flex",alignItems:"center",gap:8,marginTop:4}}>
+                        <span style={{fontSize:12,color:C.muted,whiteSpace:"nowrap"}}>Override labor $</span>
+                        <input type="number" placeholder={laborTotal.toFixed(2)} value={overrideTotal} onChange={e=>setOverrideTotal(e.target.value)} style={{...inp,padding:"5px 10px",fontSize:13,width:110}} />
+                        {overrideTotal!==""&&<button onClick={()=>setOverrideTotal("")} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0}}>✕</button>}
+                      </div>
+                      <div style={{borderTop:`1px solid ${C.border}`,marginTop:6,paddingTop:10,display:"flex",justifyContent:"space-between",fontWeight:800,fontSize:18}}>
+                        <span>Total Estimate</span><span style={{color:C.orange}}>${grand.toFixed(2)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {estimate.notes && <div style={{background:C.hi,borderRadius:10,padding:"14px 18px",borderLeft:`3px solid ${C.orange}`}}><div style={{fontSize:11,fontWeight:700,color:C.orange,letterSpacing:"0.08em",textTransform:"uppercase",marginBottom:6}}>Notes</div><div className="muted-text" style={{fontSize:13,color:C.muted,lineHeight:1.7}}>{estimate.notes}</div></div>}
+
+                  <div style={{borderTop:`1px solid ${C.border}`,paddingTop:20,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
+                    <div className="muted-text" style={{fontSize:12,color:C.muted}}>This estimate is valid for 30 days. Prices subject to change based on final inspection.</div>
+                    <div className="muted-text" style={{fontSize:12,color:C.muted}}>{BIZ.name} · {BIZ.phone}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab==="dispatch" && dispatch && (
+              <div style={{background:C.surface,borderRadius:14,border:`1px solid ${C.border}`,overflow:"hidden"}}>
+                <div style={{background:C.blueDim,borderBottom:`1px solid ${C.border}`,padding:"20px 28px",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
+                  <div>
+                    <div style={{fontWeight:800,fontSize:17,letterSpacing:"-0.01em"}}>📋 Dispatch Sheet</div>
+                    <div style={{color:C.muted,fontSize:13,marginTop:2}}>{estimate.jobTitle} — {customer.name||"Customer"}{customer.address&&<span> · {customer.address}</span>}</div>
+                  </div>
+                  <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                    <span style={{background:C.hi,border:`1px solid ${C.border}`,borderRadius:8,padding:"5px 12px",fontSize:13,color:C.muted}}>👷 {crew} person{crew>1?"s":""}</span>
+                    {jobDate&&<span style={{background:C.hi,border:`1px solid ${C.border}`,borderRadius:8,padding:"5px 12px",fontSize:13,color:C.muted}}>📅 {new Date(jobDate+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric"})}</span>}
+                  </div>
+                </div>
+
+                <div style={{padding:"24px 28px",display:"flex",flexDirection:"column",gap:28}}>
+                  <div>
+                    <div style={{...slbl,color:C.blue}}>🔧 Tools & Equipment Needed</div>
+                    <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                      {dispatch.tools.map((tool,i)=>(
+                        <div key={i} style={{display:"flex",alignItems:"center",gap:10}}>
+                          <span style={{width:22,height:22,background:C.blueDim,borderRadius:6,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:C.blue,fontWeight:700,flexShrink:0}}>✓</span>
+                          <input value={tool} onChange={e=>updTool(i,e.target.value)} style={{...inp,padding:"6px 10px",fontSize:13,flex:1}} />
+                          <button onClick={()=>rmTool(i)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:16,opacity:0.5,padding:"0 4px"}}>×</button>
+                        </div>
+                      ))}
+                      <button onClick={addTool} style={{background:"none",border:`1px dashed ${C.border}`,color:C.muted,borderRadius:7,padding:"6px 14px",cursor:"pointer",fontSize:12,fontWeight:600,alignSelf:"flex-start",marginTop:4}}>+ Add Tool</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{...slbl,color:C.orange}}>📦 Materials to Bring</div>
+                    <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
+                      <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+                        <thead><tr style={{background:C.hi}}>{["Item","Qty"].map((h,i)=><th key={i} style={{padding:"9px 14px",textAlign:i===1?"right":"left",color:C.muted,fontWeight:600,fontSize:11,letterSpacing:"0.05em",textTransform:"uppercase"}}>{h}</th>)}</tr></thead>
+                        <tbody>{estimate.partsItems.map((item,i)=>(
+                          <tr key={i} style={{borderTop:`1px solid ${C.border}`}}>
+                            <td style={{padding:"9px 14px"}}>{item.description}</td>
+                            <td style={{padding:"9px 14px",textAlign:"right",color:C.orange,fontWeight:600}}>{item.qty}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{...slbl,color:C.green}}>📝 Step-by-Step Instructions</div>
+                    <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                      {dispatch.instructions.map((s,i)=>(
+                        <div key={i} style={{display:"flex",gap:12,alignItems:"flex-start"}}>
+                          <span style={{width:26,height:26,background:C.hi,border:`1px solid ${C.border}`,borderRadius:7,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:800,color:C.green,flexShrink:0,marginTop:6}}>{i+1}</span>
+                          <textarea value={s} onChange={e=>updStep(i,e.target.value)} rows={2} style={{...inp,padding:"8px 12px",fontSize:13,lineHeight:1.5,resize:"vertical",flex:1}} />
+                          <button onClick={()=>rmStep(i)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:16,opacity:0.5,padding:"0 4px",marginTop:8}}>×</button>
+                        </div>
+                      ))}
+                      <button onClick={addStep} style={{background:"none",border:`1px dashed ${C.border}`,color:C.muted,borderRadius:7,padding:"6px 14px",cursor:"pointer",fontSize:12,fontWeight:600,alignSelf:"flex-start",marginTop:4}}>+ Add Step</button>
+                    </div>
+                  </div>
+
+                  <div style={{background:C.hi,borderRadius:10,padding:"16px 20px",display:"flex",gap:24,flexWrap:"wrap"}}>
+                    <div><div style={{fontSize:11,color:C.muted,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.05em"}}>Customer</div><div style={{fontWeight:700,marginTop:3}}>{customer.name||"—"}</div>{customer.phone&&<div style={{fontSize:13,color:C.muted}}>{customer.phone}</div>}</div>
+                    <div><div style={{fontSize:11,color:C.muted,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.05em"}}>Address</div><div style={{fontWeight:700,marginTop:3,fontSize:13}}>{customer.address||"—"}</div></div>
+                    <div><div style={{fontSize:11,color:C.muted,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.05em"}}>Total</div><div style={{fontWeight:800,marginTop:3,color:C.orange,fontSize:16}}>${grand.toFixed(2)}</div></div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
